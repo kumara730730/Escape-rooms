@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Escape rooms</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #111111;
+            color: #00ffcc;
+            font-family: 'Press Start 2P', system-ui;
+            overflow: hidden;
+            display: flex;
+            height: 100vh;
+            image-rendering: pixelated;
+        }
+        
+        #sidebar {
+            width: 260px;
+            background: linear-gradient(#1a1a2e, #16213e);
+            border-right: 6px solid #00ffcc;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            box-shadow: 4px 0 20px rgba(0, 255, 204, 0.3);
+            z-index: 10;
+        }
+        
+        .header {
+            text-align: center;
+            font-size: 18px;
+            letter-spacing: 3px;
+            text-shadow: 0 0 10px #00ffcc;
+            margin-bottom: 10px;
+        }
+        
+        .stat {
+            background: #0f1626;
+            border: 3px solid #00ffcc;
+            padding: 12px 15px;
+            border-radius: 8px;
+            box-shadow: 0 0 15px rgba(0, 255, 204, 0.4);
+        }
+        
+        .stat-label {
+            font-size: 12px;
+            opacity: 0.8;
+            margin-bottom: 4px;
+            display: block;
+        }
+        
+        .stat-value {
+            font-size: 22px;
+            color: #ff00aa;
+            text-shadow: 0 0 8px #ff00aa;
+        }
+        
+        #instructions {
+            margin-top: auto;
+            font-size: 11px;
+            line-height: 1.5;
+            background: #0f1626;
+            padding: 15px;
+            border: 3px solid #ff00aa;
+            border-radius: 8px;
+        }
+        
+        #game-container {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            background: #000;
+        }
+        
+        canvas {
+            border: 8px solid #00ffcc;
+            box-shadow: 
+                0 0 30px #00ffcc,
+                inset 0 0 60px rgba(0, 255, 204, 0.3);
+            image-rendering: pixelated;
+        }
+        
+        .overlay-text {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 28px;
+            color: #ff00aa;
+            text-shadow: 0 0 20px #ff00aa;
+            pointer-events: none;
+            z-index: 100;
+            animation: pulse 1.5s infinite;
+        }
+    </style>
+</head>
+<body>
+    <!-- SIDEBAR WITH ALL STATS -->
+    <div id="sidebar">
+        <div class="header">ESCAPE ROOM</div>
+        
+        <div class="stat">
+            <span class="stat-label">LEVEL</span>
+            <span id="level" class="stat-value">1</span>
+        </div>
+        
+        <div class="stat">
+            <span class="stat-label">TILES LEFT</span>
+            <span id="tiles-left" class="stat-value">4</span>
+        </div>
+        
+        <div class="stat">
+            <span class="stat-label">SHIELDS LEFT</span>
+            <span id="shields" class="stat-value">3</span>
+        </div>
+        
+        <div class="stat">
+            <span class="stat-label">SHIELD TIMER</span>
+            <span id="shield-timer" class="stat-value">5s</span>
+        </div>
+        
+        <div class="stat">
+            <span class="stat-label">BULLET SPEED</span>
+            <span id="bullet-speed" class="stat-value">SLOW</span>
+        </div>
+        
+        <div class="stat">
+            <span class="stat-label">STATUS</span>
+            <span id="status" class="stat-value" style="color:#00ffcc;">READY</span>
+        </div>
+        
+        <div id="instructions">
+            WASD / ARROWS = MOVE<br>
+            SHIFT = SELECT TILE<br>
+            SPACE = SHIELD (5s)<br>
+            ENTER = START / NEXT / RETRY<br><br>
+            DODGE BULLETS • MATCH COLORS<br>
+            5 LEVELS • ESCAPE THE ROOM
+        </div>
+    </div>
+
+    <!-- GAME CANVAS -->
+    <div id="game-container">
+        <canvas id="canvas" width="720" height="560"></canvas>
+    </div>
+
+    <script>
+        // ================================================
+        // 2D GAME - HTML + CSS + JAVASCRIPT ONLY
+        // All logic, rendering, physics, puzzle, bullets
+        // Self-contained single file - download & run
+        // Python & C not embeddable in browser without
+        // external runtimes (kept pure for requirement)
+        // ================================================
+
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        const WIDTH = 720;
+        const HEIGHT = 560;
+        
+        // Game constants
+        const WALL_THICKNESS = 45;
+        const INNER_X = WALL_THICKNESS;
+        const INNER_Y = WALL_THICKNESS;
+        const INNER_W = WIDTH - WALL_THICKNESS * 2;
+        const INNER_H = HEIGHT - WALL_THICKNESS * 2;
+        
+        // One hole per wall
+        const HOLES = [
+            { x: WIDTH * 0.32, y: WALL_THICKNESS, side: 'top' },      // top hole
+            { x: WIDTH * 0.68, y: HEIGHT - WALL_THICKNESS, side: 'bottom' }, // bottom
+            { x: WALL_THICKNESS, y: HEIGHT * 0.35, side: 'left' },    // left
+            { x: WIDTH - WALL_THICKNESS, y: HEIGHT * 0.68, side: 'right' } // right
+        ];
+        
+        // Game variables
+        let player = {
+            x: WIDTH / 2,
+            y: HEIGHT / 2,
+            r: 19,
+            speed: 5.2
+        };
+        
+        let tiles = [];
+        let bullets = [];
+        let selectedTiles = [];
+        let mismatchTimer = 0;
+        let shieldActive = false;
+        let shieldEndTime = 0;
+        let shieldsLeftThisLevel = 3;
+        let currentLevel = 1;
+        let lastBulletFire = 0;
+        let gameState = 'start'; // start | playing | level_complete | game_over | won
+        
+        let bulletSpeedBase = 2.8;
+        let fireIntervalBase = 2400;
+        
+        const TILE_COLORS_POOL = ['#ff0066', '#00ffcc', '#ffcc00', '#6600ff', '#00ccff', '#ff6600', '#33ff99', '#cc00ff'];
+        
+        let keysPressed = {};
+        
+        // Fisher-Yates shuffle
+        function shuffle(array) {
+            const a = [...array];
+            for (let i = a.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [a[i], a[j]] = [a[j], a[i]];
+            }
+            return a;
+        }
+        
+        // Generate random puzzle tiles for current level
+        function generatePuzzle() {
+            tiles = [];
+            // Level progression: 2 pairs → 10 pairs (4 to 20 tiles)
+            const numPairs = Math.min(2 + (currentLevel - 1) * 2, 10);
+            let colorList = [];
+            
+            for (let i = 0; i < numPairs; i++) {
+                const color = TILE_COLORS_POOL[i % TILE_COLORS_POOL.length];
+                colorList.push(color, color);
+            }
+            
+            colorList = shuffle(colorList);
+            
+            const tileSize = 32;
+            const minDistance = 65;
+            
+            let attempts = 0;
+            let placed = 0;
+            
+            while (placed < colorList.length && attempts < 300) {
+                const tx = INNER_X + 40 + Math.random() * (INNER_W - 80);
+                const ty = INNER_Y + 40 + Math.random() * (INNER_H - 80);
+                
+                // Check overlap with existing tiles
+                let overlaps = false;
+                for (let t of tiles) {
+                    if (Math.hypot(tx - t.x, ty - t.y) < minDistance) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                
+                // Check overlap with player
+                if (!overlaps && Math.hypot(tx - player.x, ty - player.y) > 70) {
+                    tiles.push({
+                        x: tx,
+                        y: ty,
+                        color: colorList[placed],
+                        size: tileSize,
+                        matched: false
+                    });
+                    placed++;
+                }
+                attempts++;
+            }
+        }
+        
+        // Reset everything for new level
+        function resetForLevel() {
+            player.x = WIDTH / 2;
+            player.y = HEIGHT / 2;
+            bullets = [];
+            selectedTiles = [];
+            mismatchTimer = 0;
+            shieldActive = false;
+            shieldsLeftThisLevel = 3;
+            lastBulletFire = Date.now();
+            
+            generatePuzzle();
+            
+            // Increase difficulty
+            bulletSpeedBase = 2.4 + (currentLevel * 0.75);
+            fireIntervalBase = Math.max(650, 2800 - (currentLevel * 380));
+            
+            updateSidebar();
+        }
+        
+        // Fire one bullet from random hole (tracks player at moment of fire)
+        function spawnBullet() {
+            if (bullets.length > 15) return;
+            
+            const holeIndex = Math.floor(Math.random() * 4);
+            const hole = HOLES[holeIndex];
+            
+            // Direction to CURRENT player position (tracking)
+            const dx = player.x - hole.x;
+            const dy = player.y - hole.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            
+            const vx = (dx / dist) * bulletSpeedBase;
+            const vy = (dy / dist) * bulletSpeedBase;
+            
+            bullets.push({
+                x: hole.x,
+                y: hole.y,
+                vx: vx,
+                vy: vy,
+                r: 7
+            });
+            
+            lastBulletFire = Date.now();
+        }
+        
+        // Main update logic
+        function updateLogic() {
+            if (gameState !== 'playing') return;
+            
+            // === PLAYER MOVEMENT ===
+            let moveX = 0;
+            let moveY = 0;
+            
+            if (keysPressed['a'] || keysPressed['arrowleft']) moveX -= 1;
+            if (keysPressed['d'] || keysPressed['arrowright']) moveX += 1;
+            if (keysPressed['w'] || keysPressed['arrowup']) moveY -= 1;
+            if (keysPressed['s'] || keysPressed['arrowdown']) moveY += 1;
+            
+            if (moveX !== 0 || moveY !== 0) {
+                const len = Math.hypot(moveX, moveY);
+                moveX /= len;
+                moveY /= len;
+                player.x += moveX * player.speed;
+                player.y += moveY * player.speed;
+            }
+            
+            // Keep inside room
+            player.x = Math.max(INNER_X + 25, Math.min(INNER_X + INNER_W - 25, player.x));
+            player.y = Math.max(INNER_Y + 25, Math.min(INNER_Y + INNER_H - 25, player.y));
+            
+            // === BULLET FIRING ===
+            if (Date.now() - lastBulletFire > fireIntervalBase) {
+                spawnBullet();
+            }
+            
+            // === UPDATE BULLETS (straight line, no tracking after fire) ===
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.x += b.vx;
+                b.y += b.vy;
+                
+                // Out of bounds?
+                if (b.x < 0 || b.x > WIDTH || b.y < 0 || b.y > HEIGHT) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+                
+                // Hit player?
+                if (!shieldActive && Math.hypot(b.x - player.x, b.y - player.y) < player.r + b.r + 2) {
+                    gameState = 'game_over';
+                    updateSidebar();
+                    return;
+                }
+            }
+            
+            // === CHECK IF PUZZLE SOLVED ===
+            const unmatchedTiles = tiles.filter(t => !t.matched);
+            if (unmatchedTiles.length === 0 && tiles.length > 0) {
+                if (currentLevel >= 5) {
+                    gameState = 'won';
+                } else {
+                    gameState = 'level_complete';
+                }
+                updateSidebar();
+            }
+            
+            // === SHIELD TIMER ===
+            if (shieldActive && Date.now() > shieldEndTime) {
+                shieldActive = false;
+                updateSidebar();
+            }
+        }
+        
+        // Draw everything
+        function render() {
+            ctx.clearRect(0, 0, WIDTH, HEIGHT);
+            
+            // Background floor
+            ctx.fillStyle = '#112233';
+            ctx.fillRect(INNER_X, INNER_Y, INNER_W, INNER_H);
+            
+            // === DRAW WALLS WITH HOLES ===
+            ctx.lineWidth = WALL_THICKNESS;
+            ctx.strokeStyle = '#334455';
+            
+            // Top wall
+            ctx.beginPath();
+            ctx.moveTo(0, WALL_THICKNESS);
+            ctx.lineTo(HOLES[0].x - 32, WALL_THICKNESS);
+            ctx.moveTo(HOLES[0].x + 32, WALL_THICKNESS);
+            ctx.lineTo(WIDTH, WALL_THICKNESS);
+            ctx.stroke();
+            
+            // Bottom wall
+            ctx.beginPath();
+            ctx.moveTo(0, HEIGHT - WALL_THICKNESS);
+            ctx.lineTo(HOLES[1].x - 32, HEIGHT - WALL_THICKNESS);
+            ctx.moveTo(HOLES[1].x + 32, HEIGHT - WALL_THICKNESS);
+            ctx.lineTo(WIDTH, HEIGHT - WALL_THICKNESS);
+            ctx.stroke();
+            
+            // Left wall
+            ctx.beginPath();
+            ctx.moveTo(WALL_THICKNESS, 0);
+            ctx.lineTo(WALL_THICKNESS, HOLES[2].y - 32);
+            ctx.moveTo(WALL_THICKNESS, HOLES[2].y + 32);
+            ctx.lineTo(WALL_THICKNESS, HEIGHT);
+            ctx.stroke();
+            
+            // Right wall
+            ctx.beginPath();
+            ctx.moveTo(WIDTH - WALL_THICKNESS, 0);
+            ctx.lineTo(WIDTH - WALL_THICKNESS, HOLES[3].y - 32);
+            ctx.moveTo(WIDTH - WALL_THICKNESS, HOLES[3].y + 32);
+            ctx.lineTo(WIDTH - WALL_THICKNESS, HEIGHT);
+            ctx.stroke();
+            
+            // Highlight holes
+            ctx.fillStyle = '#ff8800';
+            HOLES.forEach(h => {
+                if (h.side === 'top' || h.side === 'bottom') {
+                    ctx.fillRect(h.x - 28, h.y - 10, 56, 20);
+                } else {
+                    ctx.fillRect(h.x - 10, h.y - 28, 20, 56);
+                }
+            });
+            
+            // === DRAW TILES (puzzle) ===
+            for (let tile of tiles) {
+                if (tile.matched) continue;
+                
+                ctx.fillStyle = tile.color;
+                ctx.fillRect(tile.x - tile.size / 2, tile.y - tile.size / 2, tile.size, tile.size);
+                
+                // Tile border
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 5;
+                ctx.strokeRect(tile.x - tile.size / 2, tile.y - tile.size / 2, tile.size, tile.size);
+                
+                // Inner glow
+                ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(tile.x - tile.size / 2 + 4, tile.y - tile.size / 2 + 4, tile.size - 8, tile.size - 8);
+            }
+            
+            // === SELECTED TILES HIGHLIGHT ===
+            ctx.strokeStyle = '#ffff00';
+            ctx.lineWidth = 6;
+            for (let t of selectedTiles) {
+                ctx.strokeRect(t.x - t.size / 2 - 8, t.y - t.size / 2 - 8, t.size + 16, t.size + 16);
+            }
+            
+            // === PLAYER ===
+            // Shadow
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
+            ctx.beginPath();
+            ctx.ellipse(player.x + 4, player.y + 8, player.r, player.r * 0.4, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Body
+            ctx.fillStyle = shieldActive ? '#00aaff' : '#00ffcc';
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Eye
+            ctx.fillStyle = '#111111';
+            ctx.beginPath();
+            ctx.arc(player.x + 6, player.y - 5, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(player.x + 8, player.y - 5, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Shield visual
+            if (shieldActive) {
+                ctx.strokeStyle = 'rgba(0, 170, 255, 0.75)';
+                ctx.lineWidth = 9;
+                ctx.beginPath();
+                ctx.arc(player.x, player.y, player.r + 22, 0, Math.PI * 2);
+                ctx.stroke();
+                
+                // Pulse rings
+                const pulse = Math.sin(Date.now() / 80) * 3 + 25;
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(player.x, player.y, pulse, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            
+            // === BULLETS ===
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ff8800';
+            for (let b of bullets) {
+                ctx.fillStyle = '#ff8800';
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Bullet trail
+                ctx.fillStyle = 'rgba(255, 136, 0, 0.6)';
+                ctx.beginPath();
+                ctx.arc(b.x - b.vx * 1.8, b.y - b.vy * 1.8, b.r * 0.6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.shadowBlur = 0;
+            
+            // === MISMATCH FEEDBACK ===
+            if (Date.now() - mismatchTimer < 1100) {
+                ctx.save();
+                ctx.fillStyle = '#ff0066';
+                ctx.font = 'bold 42px "Press Start 2P"';
+                ctx.textAlign = 'center';
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = '#ff0066';
+                ctx.fillText('NO MATCH', WIDTH / 2, 95);
+                ctx.restore();
+            }
+            
+            // === GAME STATE MESSAGES (ENTER triggers them) ===
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.font = 'bold 38px "Press Start 2P"';
+            
+            if (gameState === 'start') {
+                ctx.fillStyle = '#00ffcc';
+                ctx.shadowBlur = 25;
+                ctx.shadowColor = '#00ffcc';
+                ctx.fillText('BULLET DODGE', WIDTH / 2, HEIGHT / 2 - 80);
+                ctx.font = 'bold 22px "Press Start 2P"';
+                ctx.fillText('PRESS ENTER TO START', WIDTH / 2, HEIGHT / 2 + 20);
+            } 
+            else if (gameState === 'level_complete') {
+                ctx.fillStyle = '#00ff88';
+                ctx.shadowBlur = 25;
+                ctx.shadowColor = '#00ff88';
+                ctx.fillText(`LEVEL ${currentLevel} CLEARED`, WIDTH / 2, HEIGHT / 2 - 50);
+                ctx.font = 'bold 22px "Press Start 2P"';
+                ctx.fillText('PRESS ENTER → NEXT LEVEL', WIDTH / 2, HEIGHT / 2 + 40);
+            } 
+            else if (gameState === 'game_over') {
+                ctx.fillStyle = '#ff0066';
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = '#ff0066';
+                ctx.fillText('YOU WERE HIT!', WIDTH / 2, HEIGHT / 2 - 50);
+                ctx.font = 'bold 22px "Press Start 2P"';
+                ctx.fillText('PRESS ENTER TO RETRY', WIDTH / 2, HEIGHT / 2 + 40);
+            } 
+            else if (gameState === 'won') {
+                ctx.fillStyle = '#ffff00';
+                ctx.shadowBlur = 35;
+                ctx.shadowColor = '#ffff00';
+                ctx.fillText('ESCAPED!', WIDTH / 2, HEIGHT / 2 - 90);
+                ctx.font = 'bold 26px "Press Start 2P"';
+                ctx.fillText('THE ROOM IS BEHIND YOU', WIDTH / 2, HEIGHT / 2 - 30);
+                ctx.fillText('YOU WIN!', WIDTH / 2, HEIGHT / 2 + 40);
+            }
+            ctx.restore();
+        }
+        
+        // Update sidebar stats
+        function updateSidebar() {
+            document.getElementById('level').textContent = currentLevel;
+            
+            const remaining = tiles.filter(t => !t.matched).length;
+            document.getElementById('tiles-left').textContent = remaining;
+            
+            document.getElementById('shields').textContent = shieldsLeftThisLevel;
+            
+            // Shield timer display
+            const timerEl = document.getElementById('shield-timer');
+            if (shieldActive) {
+                const remainingSec = Math.max(0, Math.ceil((shieldEndTime - Date.now()) / 1000));
+                timerEl.textContent = remainingSec + 's';
+                timerEl.style.color = '#00aaff';
+            } else {
+                timerEl.textContent = 'READY';
+                timerEl.style.color = '#00ffcc';
+            }
+            
+            // Bullet speed label
+            const speedLabel = currentLevel >= 4 ? 'FAST' : currentLevel >= 2 ? 'MEDIUM' : 'SLOW';
+            document.getElementById('bullet-speed').textContent = speedLabel;
+            
+            // Status
+            const statusEl = document.getElementById('status');
+            if (gameState === 'playing') {
+                statusEl.textContent = shieldActive ? 'SHIELDED' : 'SURVIVE';
+                statusEl.style.color = shieldActive ? '#00aaff' : '#00ffcc';
+            } else if (gameState === 'level_complete') {
+                statusEl.textContent = 'CLEARED';
+                statusEl.style.color = '#00ff88';
+            } else if (gameState === 'game_over') {
+                statusEl.textContent = 'DEAD';
+                statusEl.style.color = '#ff0066';
+            } else if (gameState === 'won') {
+                statusEl.textContent = 'ESCAPED';
+                statusEl.style.color = '#ffff00';
+            } else {
+                statusEl.textContent = 'READY';
+                statusEl.style.color = '#00ffcc';
+            }
+        }
+        
+        // Keyboard handler (ENTER triggers next/retry/start instantly)
+        function handleKey(e) {
+            if (e.type === 'keydown') {
+                keysPressed[e.key.toLowerCase()] = true;
+                
+                // SHIFT - select tile when standing on it
+                if (e.key === 'Shift' && gameState === 'playing') {
+                    let foundTile = null;
+                    let closestDist = Infinity;
+                    
+                    for (let t of tiles) {
+                        if (t.matched) continue;
+                        const dist = Math.hypot(player.x - t.x, player.y - t.y);
+                        if (dist < 44 && dist < closestDist) {
+                            closestDist = dist;
+                            foundTile = t;
+                        }
+                    }
+                    
+                    if (foundTile) {
+                        if (selectedTiles.length === 0) {
+                            selectedTiles.push(foundTile);
+                        } else if (selectedTiles.length === 1 && selectedTiles[0] !== foundTile) {
+                            selectedTiles.push(foundTile);
+                            
+                            // Check match
+                            if (selectedTiles[0].color === selectedTiles[1].color) {
+                                selectedTiles[0].matched = true;
+                                selectedTiles[1].matched = true;
+                            } else {
+                                mismatchTimer = Date.now();
+                            }
+                            
+                            selectedTiles = [];
+                            updateSidebar();
+                        }
+                    }
+                }
+                
+                // SPACE - activate shield (3 times per level)
+                if (e.key === ' ' && gameState === 'playing') {
+                    e.preventDefault();
+                    if (!shieldActive && shieldsLeftThisLevel > 0) {
+                        shieldActive = true;
+                        shieldEndTime = Date.now() + 5000;
+                        shieldsLeftThisLevel--;
+                        updateSidebar();
+                    }
+                }
+                
+                // ENTER - handles start / next level / retry / win
+                if (e.key === 'Enter') {
+                    if (gameState === 'start') {
+                        currentLevel = 1;
+                        resetForLevel();
+                        gameState = 'playing';
+                    } 
+                    else if (gameState === 'level_complete') {
+                        currentLevel++;
+                        resetForLevel();
+                        gameState = 'playing';
+                    } 
+                    else if (gameState === 'game_over') {
+                        resetForLevel();
+                        gameState = 'playing';
+                    } 
+                    else if (gameState === 'won') {
+                        // Restart full game
+                        currentLevel = 1;
+                        gameState = 'start';
+                        resetForLevel();
+                    }
+                    updateSidebar();
+                }
+            } 
+            else if (e.type === 'keyup') {
+                keysPressed[e.key.toLowerCase()] = false;
+            }
+        }
+        
+        // Main game loop
+        function gameLoop() {
+            updateLogic();
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Initialize game
+        function init() {
+            // Keyboard listeners
+            window.addEventListener('keydown', handleKey);
+            window.addEventListener('keyup', handleKey);
+            
+            // Initial sidebar
+            updateSidebar();
+            
+            // Start the loop
+            console.log('%c✅ Game ready! Press ENTER to begin.', 'color:#00ffcc; font-family:monospace');
+            gameLoop();
+        }
+        
+        // Boot the game
+        window.onload = init;
+    </script>
+</body>
+</html>
